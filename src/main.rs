@@ -47,11 +47,15 @@ struct HostState {
     waiting_splash: bool,
     suppress_min_until: Option<Instant>,
     egui_repaint_at: Option<Instant>,
+    last_surface_size: Option<(u32, u32)>,
 }
 
 impl HostState {
     fn new(proxy: EventLoopProxy<UserEvent>) -> Self {
-        let app = RyzenControllerApp::new();
+        let p_wake = proxy.clone();
+        let app = RyzenControllerApp::new(Some(std::sync::Arc::new(move || {
+            let _ = p_wake.send_event(UserEvent::Wake);
+        })));
         let egui_ctx = egui::Context::default();
         install_fonts(&egui_ctx, app.storage.locale);
 
@@ -98,6 +102,7 @@ impl HostState {
             waiting_splash,
             suppress_min_until: None,
             egui_repaint_at: None,
+            last_surface_size: None,
         }
     }
 
@@ -128,6 +133,7 @@ impl HostState {
         }
         // Drop software surface while hidden in tray to minimize RAM
         self.surface = None;
+        self.last_surface_size = None;
     }
 
     fn ensure_surface(&mut self) {
@@ -215,10 +221,12 @@ impl ApplicationHandler<UserEvent> for HostState {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        if let (Some(state), Some(win)) = (&mut self.egui_state, &self.window) {
-            let resp = state.on_window_event(win, &event);
-            if resp.repaint {
-                win.request_redraw();
+        if !matches!(event, WindowEvent::RedrawRequested) {
+            if let (Some(state), Some(win)) = (&mut self.egui_state, &self.window) {
+                let resp = state.on_window_event(win, &event);
+                if resp.repaint {
+                    win.request_redraw();
+                }
             }
         }
 
@@ -277,7 +285,10 @@ impl ApplicationHandler<UserEvent> for HostState {
                 if let (Some(nw), Some(nh)) =
                     (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
                 {
-                    let _ = surf.resize(nw, nh);
+                    if self.last_surface_size != Some((size.width, size.height)) {
+                        let _ = surf.resize(nw, nh);
+                        self.last_surface_size = Some((size.width, size.height));
+                    }
                 }
 
                 let raw_input = state.take_egui_input(win);

@@ -7,8 +7,8 @@ use crate::ryzenadj::{
 use crate::storage::{VersionStorage, load_storage, save_storage};
 use crate::sysinfo::collect_system_info;
 use crate::types::{
-    ActiveTab, AppSettings, NotifStatus, ReleaseInfo, RyzenAdjArg, RyzenTab, StatusData,
-    StatusFetchState, SysInfoState, ToastNotification,
+    ActiveTab, AppSettings, LightMode, NotifStatus, ReleaseInfo, RyzenAdjArg, RyzenTab,
+    StatusData, StatusFetchState, SysInfoState, ToastNotification,
 };
 use crate::ui::modals::{
     ActiveModal, ConfirmAction, LocaleLabelTextures, ModalResult, render_modals,
@@ -24,8 +24,11 @@ use crate::ui::topbar::{TopBarAction, render_topbar};
 use crate::win_os::{self, OsEvent};
 use egui::TextureHandle;
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
+
+pub type WakeFn = Option<Arc<dyn Fn() + Send + Sync>>;
 
 pub enum AppMsg {
     SysInfoLoaded(SysInfoState),
@@ -68,12 +71,14 @@ pub struct RyzenControllerApp {
     last_update_check: Instant,
     pub update_state: UpdateCheckState,
     prompted_update_tag: Option<String>,
+    last_visual_mode: Option<LightMode>,
     pub tx: Sender<AppMsg>,
     rx: Receiver<AppMsg>,
+    wake_cb: WakeFn,
 }
 
 impl RyzenControllerApp {
-    pub fn new() -> Self {
+    pub fn new(wake_cb: WakeFn) -> Self {
         let storage = load_storage();
         let (tx, rx) = channel();
 
@@ -113,8 +118,10 @@ impl RyzenControllerApp {
             last_update_check: Instant::now(),
             update_state: UpdateCheckState::Idle,
             prompted_update_tag: None,
+            last_visual_mode: None,
             tx,
             rx,
+            wake_cb,
         };
 
         app.startup_tasks();
@@ -146,9 +153,13 @@ impl RyzenControllerApp {
 
         // Background sysinfo collection
         let tx_sys = self.tx.clone();
+        let wake_sys = self.wake_cb.clone();
         std::thread::spawn(move || {
             let info = collect_system_info();
             let _ = tx_sys.send(AppMsg::SysInfoLoaded(info));
+            if let Some(w) = wake_sys {
+                w();
+            }
         });
 
         // Background release check on startup if enabled
@@ -161,9 +172,13 @@ impl RyzenControllerApp {
         self.update_state = UpdateCheckState::Checking;
         self.last_update_check = Instant::now();
         let tx_rel = self.tx.clone();
+        let wake_rel = self.wake_cb.clone();
         std::thread::spawn(move || {
             let res = api::check_newer_release();
             let _ = tx_rel.send(AppMsg::ReleaseCheckResult { manual, res });
+            if let Some(w) = wake_rel {
+                w();
+            }
         });
     }
 
@@ -226,12 +241,16 @@ impl RyzenControllerApp {
         }
         let exe_path = get_ryzenadj_executable_path(&self.storage.app_context.settings.ryzen_adj_path);
         let tx = self.tx.clone();
+        let wake = self.wake_cb.clone();
         std::thread::spawn(move || {
             let res = execute_ryzenadj_with_retry(&exe_path, &args, 3);
             let _ = tx.send(AppMsg::RyzenAdjResult {
                 ok: res.is_ok(),
                 notify,
             });
+            if let Some(w) = wake {
+                w();
+            }
         });
     }
 
@@ -492,9 +511,13 @@ impl RyzenControllerApp {
                 let exe =
                     get_ryzenadj_executable_path(&self.storage.app_context.settings.ryzen_adj_path);
                 let tx = self.tx.clone();
+                let wake = self.wake_cb.clone();
                 std::thread::spawn(move || {
                     let res = run_ryzenadj_process(&exe, &["-i".to_string()]);
                     let _ = tx.send(AppMsg::StatusOutput(res));
+                    if let Some(w) = wake {
+                        w();
+                    }
                 });
             }
         } else if self.active_tab != ActiveTab::Status {
@@ -528,7 +551,7 @@ impl RyzenControllerApp {
     }
 
     pub fn next_timer_wait(&self) -> Duration {
-        let mut wait = Duration::from_millis(500);
+        let mut wait = Duration::from_secs(60);
         if !self.notifications.is_empty() {
             wait = wait.min(Duration::from_millis(100));
         }
@@ -552,7 +575,10 @@ impl RyzenControllerApp {
         let ctx = root_ui.ctx().clone();
         let mode = self.storage.light_mode;
         let lang = self.storage.locale;
-        apply_uikit_visuals(&ctx, mode);
+        if self.last_visual_mode != Some(mode) {
+            apply_uikit_visuals(&ctx, mode);
+            self.last_visual_mode = Some(mode);
+        }
         let p = palette(mode);
 
         // Load logo texture once
@@ -732,12 +758,16 @@ impl RyzenControllerApp {
                                             "Windows Binary",
                                         );
                                         let tx = self.tx.clone();
+                                        let wake = self.wake_cb.clone();
                                         std::thread::spawn(move || {
                                             let picked = rfd::FileDialog::new()
                                                 .add_filter(&filter_label, &["exe"])
                                                 .pick_file()
                                                 .map(|p| p.display().to_string());
                                             let _ = tx.send(AppMsg::FilePicked(picked));
+                                            if let Some(w) = wake {
+                                                w();
+                                            }
                                         });
                                     }
                                     SettingsSceneAction::CheckForUpdates => {
@@ -807,9 +837,13 @@ impl RyzenControllerApp {
             }
             ModalResult::StartSelfUpdate(dl_url) => {
                 let tx = self.tx.clone();
+                let wake = self.wake_cb.clone();
                 std::thread::spawn(move || {
                     let res = api::download_and_apply_update(&dl_url);
                     let _ = tx.send(AppMsg::SelfUpdateResult(res));
+                    if let Some(w) = wake {
+                        w();
+                    }
                 });
             }
         }
