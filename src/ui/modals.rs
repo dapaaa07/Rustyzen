@@ -1,7 +1,7 @@
 use crate::locales::tr;
-use crate::types::{Language, NotifStatus, ToastNotification};
+use crate::types::{APP_VERSION, Language, NotifStatus, ReleaseInfo, ToastNotification};
 use crate::ui::theme::{ButtonVariant, UiKitPalette, uikit_button};
-use crate::win_os::render_gdi_label_rgba;
+use crate::win_os::{open_external_url, render_gdi_label_rgba};
 use egui::{Align2, Color32, CornerRadius, Frame, Shadow, Stroke, TextureHandle};
 
 #[derive(Debug, Clone)]
@@ -15,6 +15,7 @@ pub enum ActiveModal {
     LocaleSelector,
     NewPresetPrompt { input: String },
     Confirm { message: String, action: ConfirmAction },
+    UpdateAvailable { info: ReleaseInfo, downloading: bool },
 }
 
 pub enum ModalResult {
@@ -22,6 +23,7 @@ pub enum ModalResult {
     ChangeLanguage(Language),
     CreatePreset(String),
     Confirmed(ConfirmAction),
+    StartSelfUpdate(String),
 }
 
 #[derive(Default)]
@@ -261,6 +263,106 @@ pub fn render_modals(
                             }
                         });
                     });
+                }
+                ActiveModal::UpdateAvailable { info, downloading } => {
+                    let title = tr(current_lang, "updateModal.title", "Update Available");
+                    ui.label(egui::RichText::new(title).size(22.0).color(Color32::WHITE));
+                    ui.add_space(6.0);
+                    let ver_line = format!(
+                        "v{APP_VERSION} -> {}  ({})",
+                        info.tag_name,
+                        if info.name.is_empty() {
+                            &info.tag_name
+                        } else {
+                            &info.name
+                        }
+                    );
+                    ui.label(egui::RichText::new(ver_line).size(14.5).strong().color(Color32::WHITE));
+                    ui.add_space(10.0);
+
+                    if !info.body.trim().is_empty() {
+                        Frame::NONE
+                            .fill(Color32::from_rgba_unmultiplied(0, 0, 0, 45))
+                            .corner_radius(CornerRadius::same(3))
+                            .inner_margin(egui::Margin::same(10))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                egui::ScrollArea::vertical()
+                                    .max_height(150.0)
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(info.body.trim())
+                                                    .size(13.0)
+                                                    .color(Color32::WHITE),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
+                            });
+                        ui.add_space(14.0);
+                    }
+
+                    if *downloading {
+                        ui.horizontal(|ui| {
+                            ui.add(egui::Spinner::new().color(Color32::WHITE));
+                            ui.add_space(8.0);
+                            let dl_txt = tr(
+                                current_lang,
+                                "updateModal.downloading",
+                                "Downloading and installing update...",
+                            );
+                            ui.label(egui::RichText::new(dl_txt).size(14.5).color(Color32::WHITE));
+                        });
+                    } else {
+                        ui.horizontal(|ui| {
+                            if let Some(dl_url) = &info.download_url {
+                                let dl_btn = tr(
+                                    current_lang,
+                                    "updateModal.downloadAndUpdate",
+                                    "Download & Update",
+                                );
+                                if uikit_button(ui, &dl_btn, ButtonVariant::Default, p, false)
+                                    .clicked()
+                                {
+                                    *downloading = true;
+                                    result = ModalResult::StartSelfUpdate(dl_url.clone());
+                                }
+                                ui.add_space(8.0);
+                            }
+
+                            let open_btn = tr(
+                                current_lang,
+                                "updateModal.openReleasePage",
+                                "Open Release Page",
+                            );
+                            if uikit_button(ui, &open_btn, ButtonVariant::Default, p, false)
+                                .clicked()
+                            {
+                                open_external_url(&info.html_url);
+                            }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let later_btn =
+                                        tr(current_lang, "updateModal.later", "Later");
+                                    if uikit_button(
+                                        ui,
+                                        &later_btn,
+                                        ButtonVariant::Default,
+                                        p,
+                                        false,
+                                    )
+                                    .clicked()
+                                        || ui.input(|i| i.key_pressed(egui::Key::Escape))
+                                    {
+                                        close_modal = true;
+                                    }
+                                },
+                            );
+                        });
+                    }
                 }
             }
         });

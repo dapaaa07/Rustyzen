@@ -6,7 +6,7 @@ A lightweight, native Rust rewrite of [Ryzen Controller](https://gitlab.com/ryze
 - **CPU / GPU / Power**: Full 12 RyzenAdj tuning options with range sliders, `±1` stepper inputs, hover info cards, validation, and `Apply` / `Create preset` / `Reset` bar.
 - **Status**: Live `ryzenadj.exe -i` monitoring with 10-segment Core Temperature and Package Power Consumption gauges plus expandable raw data table.
 - **Presets**: Local presets (`Apply`, `Load`, `Delete`) and symmetrical 2×2 Auto-Apply triggers (AC plugged in/out, session unlock, app start).
-- **Settings & System Info**: Auto-start via Task Scheduler (`/RL HIGHEST`), minimize on launch, minimize to tray, periodic re-apply, configurable status interval, custom `ryzenadj.exe` path, WMI hardware cards, Light/Dark themes, and 9 languages.
+- **Settings & System Info**: Auto-start via Task Scheduler (`/RL HIGHEST`), minimize on launch, minimize to tray, periodic re-apply, configurable status interval, custom `ryzenadj.exe` path, WMI hardware cards, Light/Dark themes, and 10 languages (including Bahasa Indonesia).
 - **Lightweight Footprint**: Native CPU software renderer (`egui` + `softbuffer`) keeping private memory around ~23 MB and total working set under 50 MB.
 
 ## Build (Windows GNU Toolchain)

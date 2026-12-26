@@ -1,6 +1,6 @@
 [package]
 name = "rustyzen"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Rustyzen - A minimal native Rust rewrite of Ryzen Controller to use ryzenAdj through a friendly interface."
 license = "CC0-1.0"

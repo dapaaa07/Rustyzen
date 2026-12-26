@@ -7,8 +7,9 @@ static LOCALE_MAPS: OnceLock<HashMap<&'static str, HashMap<String, String>>> = O
 fn load_maps() -> &'static HashMap<&'static str, HashMap<String, String>> {
     LOCALE_MAPS.get_or_init(|| {
         let mut m = HashMap::new();
-        let pairs: [(&str, &str); 9] = [
+        let pairs: [(&str, &str); 10] = [
             ("en", include_str!("../assets/locales/en.json")),
+            ("id", include_str!("../assets/locales/id.json")),
             ("es", include_str!("../assets/locales/es.json")),
             ("fr", include_str!("../assets/locales/fr.json")),
             ("ch", include_str!("../assets/locales/ch.json")),
@@ -47,4 +48,16 @@ pub fn tr_vars(lang: Language, id: &str, fallback: &str, vars: &[(&str, &str)]) 
         s = s.replace(&format!("{{{k}}}"), v);
     }
     s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_indonesian_locale_loaded() {
+        assert_eq!(tr(Language::Id, "sceneSelector.settingsTitle", "Settings"), "Pengaturan");
+        assert_eq!(tr(Language::Id, "ryzenAdjBottomBar.apply", "Apply"), "Terapkan");
+        assert_eq!(tr(Language::En, "sceneSelector.settingsTitle", "Settings"), "Settings");
+    }
 }

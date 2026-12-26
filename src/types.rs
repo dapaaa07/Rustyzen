@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const APP_VERSION_KEY: &str = "0_1_0";
+pub const APP_VERSION_KEY: &str = "0_1_1";
 pub const RELEASES_API_URL: &str = "https://api.github.com/repos/dapaaa07/Rustyzen/releases";
 pub const RELEASES_PAGE_URL: &str = "https://github.com/dapaaa07/Rustyzen/releases";
 pub const PATREON_URL: &str = "https://www.patreon.com/ryzencontrollerteam";
@@ -126,6 +126,7 @@ impl LightMode {
 pub enum Language {
     #[default]
     En,
+    Id,
     Es,
     Fr,
     Ch,
@@ -140,6 +141,7 @@ impl Language {
     pub fn code(self) -> &'static str {
         match self {
             Self::En => "en",
+            Self::Id => "id",
             Self::Es => "es",
             Self::Fr => "fr",
             Self::Ch => "ch",
@@ -154,6 +156,7 @@ impl Language {
     pub fn native_name(self) -> &'static str {
         match self {
             Self::En => "English",
+            Self::Id => "Bahasa Indonesia",
             Self::Es => "Spanish",
             Self::Fr => "Français",
             Self::Ch => "简体中文",
@@ -168,6 +171,7 @@ impl Language {
     pub fn all() -> &'static [Language] {
         &[
             Self::En,
+            Self::Id,
             Self::Es,
             Self::Fr,
             Self::Ch,
@@ -225,11 +229,17 @@ where
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     #[serde(default)]
     pub auto_start_on_boot: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_updates: bool,
     #[serde(default)]
     pub minimize_on_launch: bool,
     #[serde(default)]
@@ -270,6 +280,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             auto_start_on_boot: false,
+            auto_check_updates: true,
             minimize_on_launch: false,
             minimize_to_tray: false,
             re_apply_periodically: 0,
@@ -365,4 +376,13 @@ pub struct ToastNotification {
     pub group: Option<String>,
     pub created_at: Instant,
     pub timeout_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct ReleaseInfo {
+    pub tag_name: String,
+    pub name: String,
+    pub body: String,
+    pub html_url: String,
+    pub download_url: Option<String>,
 }

@@ -7,8 +7,8 @@ use crate::ryzenadj::{
 use crate::storage::{VersionStorage, load_storage, save_storage};
 use crate::sysinfo::collect_system_info;
 use crate::types::{
-    ActiveTab, AppSettings, NotifStatus, RyzenAdjArg, RyzenTab, StatusData, StatusFetchState,
-    SysInfoState, ToastNotification,
+    ActiveTab, AppSettings, NotifStatus, ReleaseInfo, RyzenAdjArg, RyzenTab, StatusData,
+    StatusFetchState, SysInfoState, ToastNotification,
 };
 use crate::ui::modals::{
     ActiveModal, ConfirmAction, LocaleLabelTextures, ModalResult, render_modals,
@@ -16,7 +16,7 @@ use crate::ui::modals::{
 };
 use crate::ui::presets_scene::{PresetsSceneAction, render_presets_scene};
 use crate::ui::ryzenadj_scene::{RyzenAdjSceneAction, render_ryzenadj_scene};
-use crate::ui::settings_scene::{SettingsSceneAction, render_settings_scene};
+use crate::ui::settings_scene::{SettingsSceneAction, UpdateCheckState, render_settings_scene};
 use crate::ui::status_scene::render_status_scene;
 use crate::ui::tabs::render_scene_selector;
 use crate::ui::theme::{apply_uikit_visuals, install_fonts, palette};
@@ -34,7 +34,11 @@ pub enum AppMsg {
         notify: bool,
     },
     StatusOutput(Result<String, String>),
-    ReleaseCheckResult(Result<bool, String>),
+    ReleaseCheckResult {
+        manual: bool,
+        res: Result<Option<ReleaseInfo>, String>,
+    },
+    SelfUpdateResult(Result<(), String>),
     FilePicked(Option<String>),
     OsEvent(OsEvent),
     TrayShow,
@@ -61,6 +65,9 @@ pub struct RyzenControllerApp {
     last_status_poll: Option<Instant>,
     status_in_flight: bool,
     last_reapply: Instant,
+    last_update_check: Instant,
+    pub update_state: UpdateCheckState,
+    prompted_update_tag: Option<String>,
     pub tx: Sender<AppMsg>,
     rx: Receiver<AppMsg>,
 }
@@ -103,6 +110,9 @@ impl RyzenControllerApp {
             last_status_poll: None,
             status_in_flight: false,
             last_reapply: Instant::now(),
+            last_update_check: Instant::now(),
+            update_state: UpdateCheckState::Idle,
+            prompted_update_tag: None,
             tx,
             rx,
         };
@@ -141,11 +151,19 @@ impl RyzenControllerApp {
             let _ = tx_sys.send(AppMsg::SysInfoLoaded(info));
         });
 
-        // Background release check
+        // Background release check on startup if enabled
+        if settings.auto_check_updates {
+            self.trigger_update_check(false);
+        }
+    }
+
+    pub fn trigger_update_check(&mut self, manual: bool) {
+        self.update_state = UpdateCheckState::Checking;
+        self.last_update_check = Instant::now();
         let tx_rel = self.tx.clone();
         std::thread::spawn(move || {
             let res = api::check_newer_release();
-            let _ = tx_rel.send(AppMsg::ReleaseCheckResult(res));
+            let _ = tx_rel.send(AppMsg::ReleaseCheckResult { manual, res });
         });
     }
 
@@ -330,15 +348,69 @@ impl RyzenControllerApp {
                         }
                     }
                 }
-                AppMsg::ReleaseCheckResult(Ok(true)) => {
-                    let msg = tr(
-                        self.storage.locale,
-                        "appContext.newReleaseAvailable",
-                        "A new release is available, please check the release tab.",
-                    );
-                    self.notify_talk(msg, None);
-                }
-                AppMsg::ReleaseCheckResult(_) => {}
+                AppMsg::ReleaseCheckResult { manual, res } => match res {
+                    Ok(Some(info)) => {
+                        let tag = info.tag_name.clone();
+                        self.update_state = UpdateCheckState::Available(info.clone());
+                        let should_prompt =
+                            manual || self.prompted_update_tag.as_deref() != Some(tag.as_str());
+                        if should_prompt {
+                            self.prompted_update_tag = Some(tag.clone());
+                            let msg = tr_vars(
+                                self.storage.locale,
+                                "settings.updateAvailable",
+                                "New version {version} available!",
+                                &[("version", &tag)],
+                            );
+                            self.notify_talk(msg, Some("update_check"));
+                            self.active_modal = ActiveModal::UpdateAvailable {
+                                info,
+                                downloading: false,
+                            };
+                        }
+                    }
+                    Ok(None) => {
+                        self.update_state = UpdateCheckState::UpToDate;
+                        if manual {
+                            let msg = tr_vars(
+                                self.storage.locale,
+                                "settings.upToDate",
+                                "Up to date (v{version})",
+                                &[("version", crate::types::APP_VERSION)],
+                            );
+                            self.notify_success(msg, Some("update_check"));
+                        }
+                    }
+                    Err(e) => {
+                        self.update_state = UpdateCheckState::Error(e.clone());
+                        if manual {
+                            let prefix = tr(
+                                self.storage.locale,
+                                "settings.checkFailed",
+                                "Failed to check for updates",
+                            );
+                            self.notify_error(format!("{prefix}: {e}"), Some("update_check"));
+                        }
+                    }
+                },
+                AppMsg::SelfUpdateResult(res) => match res {
+                    Ok(()) => {
+                        self.should_quit = true;
+                    }
+                    Err(e) => {
+                        if let ActiveModal::UpdateAvailable { downloading, .. } =
+                            &mut self.active_modal
+                        {
+                            *downloading = false;
+                        }
+                        let prefix = tr(
+                            self.storage.locale,
+                            "updateModal.failed",
+                            "Update failed",
+                        );
+                        self.notify_error(format!("{prefix}: {e}"), Some("update_check"));
+                    }
+                },
                 AppMsg::FilePicked(Some(path)) => {
                     let mut next = self.storage.app_context.settings.clone();
                     next.ryzen_adj_path = path;
@@ -388,6 +460,14 @@ impl RyzenControllerApp {
                     self.execute_args(args, false);
                 }
             }
+        }
+
+        // Periodic automatic update check every 6 hours
+        if self.storage.app_context.settings.auto_check_updates
+            && !matches!(self.update_state, UpdateCheckState::Checking)
+            && self.last_update_check.elapsed() >= Duration::from_secs(6 * 3600)
+        {
+            self.trigger_update_check(false);
         }
 
         // Status polling ONLY while Status tab is active and window visible
@@ -637,6 +717,7 @@ impl RyzenControllerApp {
                                     &mut self.reapply_buf,
                                     &mut self.interval_buf,
                                     &self.sysinfo,
+                                    &self.update_state,
                                     lang,
                                 );
                                 match act {
@@ -658,6 +739,15 @@ impl RyzenControllerApp {
                                                 .map(|p| p.display().to_string());
                                             let _ = tx.send(AppMsg::FilePicked(picked));
                                         });
+                                    }
+                                    SettingsSceneAction::CheckForUpdates => {
+                                        self.trigger_update_check(true);
+                                    }
+                                    SettingsSceneAction::OpenUpdateModal(info) => {
+                                        self.active_modal = ActiveModal::UpdateAvailable {
+                                            info,
+                                            downloading: false,
+                                        };
                                     }
                                 }
                             }
@@ -714,6 +804,13 @@ impl RyzenControllerApp {
             ModalResult::Confirmed(ConfirmAction::DeletePreset(name)) => {
                 self.storage.app_context.presets.remove(&name);
                 self.persist();
+            }
+            ModalResult::StartSelfUpdate(dl_url) => {
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let res = api::download_and_apply_update(&dl_url);
+                    let _ = tx.send(AppMsg::SelfUpdateResult(res));
+                });
             }
         }
 

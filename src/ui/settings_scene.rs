@@ -1,13 +1,24 @@
 use crate::locales::{tr, tr_vars};
-use crate::types::{AppSettings, Language, SysInfoState};
+use crate::types::{APP_VERSION, AppSettings, Language, ReleaseInfo, SysInfoState};
 use crate::ui::theme::{
     ButtonVariant, UiKitPalette, uikit_button, uikit_card, uikit_info_icon, uikit_number_input,
 };
+
+#[derive(Debug, Clone)]
+pub enum UpdateCheckState {
+    Idle,
+    Checking,
+    UpToDate,
+    Available(ReleaseInfo),
+    Error(String),
+}
 
 pub enum SettingsSceneAction {
     None,
     UpdateSettings(AppSettings),
     BrowseRyzenAdjPath,
+    CheckForUpdates,
+    OpenUpdateModal(ReleaseInfo),
 }
 
 pub fn render_settings_scene(
@@ -17,6 +28,7 @@ pub fn render_settings_scene(
     reapply_buf: &mut String,
     interval_buf: &mut String,
     sysinfo: &SysInfoState,
+    update_state: &UpdateCheckState,
     lang: Language,
 ) -> SettingsSceneAction {
     let mut action = SettingsSceneAction::None;
@@ -109,6 +121,33 @@ pub fn render_settings_scene(
                 );
                 if r.clicked() {
                     next_settings.minimize_to_tray = !next_settings.minimize_to_tray;
+                    changed = true;
+                }
+            });
+            ui.add_space(8.0);
+
+            // 4. Auto check for updates
+            let auto_upd_desc = tr(
+                lang,
+                "appContext.autoCheckUpdates.shortDesc",
+                "Check for updates automatically.",
+            );
+            ui.horizontal(|ui| {
+                let mut v = next_settings.auto_check_updates;
+                if ui.checkbox(&mut v, "").changed() {
+                    next_settings.auto_check_updates = v;
+                    changed = true;
+                }
+                let r = ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&auto_upd_desc)
+                            .size(14.5)
+                            .color(p.text),
+                    )
+                    .sense(egui::Sense::click()),
+                );
+                if r.clicked() {
+                    next_settings.auto_check_updates = !next_settings.auto_check_updates;
                     changed = true;
                 }
             });
@@ -228,6 +267,69 @@ pub fn render_settings_scene(
                 }
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new(&path_short).size(14.5).color(p.text));
+            });
+            ui.add_space(14.0);
+
+            // 7. Updates check
+            let upd_title = tr(lang, "settings.updatesTitle", "Updates");
+            let check_btn = tr(lang, "settings.checkUpdatesBtn", "Check for updates");
+            ui.label(egui::RichText::new(&upd_title).size(17.5).color(p.heading));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if matches!(update_state, UpdateCheckState::Checking) {
+                    ui.add(egui::Spinner::new());
+                    ui.add_space(8.0);
+                    let checking_txt =
+                        tr(lang, "settings.checkingUpdates", "Checking for updates...");
+                    ui.label(egui::RichText::new(checking_txt).size(14.5).color(p.text));
+                } else {
+                    if uikit_button(ui, &check_btn, ButtonVariant::Default, p, false).clicked() {
+                        action = SettingsSceneAction::CheckForUpdates;
+                    }
+                    ui.add_space(10.0);
+                    match update_state {
+                        UpdateCheckState::Idle => {}
+                        UpdateCheckState::Checking => {}
+                        UpdateCheckState::UpToDate => {
+                            let up_txt = tr_vars(
+                                lang,
+                                "settings.upToDate",
+                                "Up to date (v{version})",
+                                &[("version", APP_VERSION)],
+                            );
+                            ui.label(egui::RichText::new(up_txt).size(14.5).color(p.success));
+                        }
+                        UpdateCheckState::Available(info) => {
+                            let avail_txt = tr_vars(
+                                lang,
+                                "settings.updateAvailable",
+                                "New version {version} available!",
+                                &[("version", &info.tag_name)],
+                            );
+                            ui.label(egui::RichText::new(avail_txt).size(14.5).color(p.primary));
+                            ui.add_space(8.0);
+                            let view_btn =
+                                tr(lang, "settings.viewUpdateBtn", "View update");
+                            if uikit_button(ui, &view_btn, ButtonVariant::Primary, p, true)
+                                .clicked()
+                            {
+                                action = SettingsSceneAction::OpenUpdateModal(info.clone());
+                            }
+                        }
+                        UpdateCheckState::Error(err) => {
+                            let fail_txt = tr(
+                                lang,
+                                "settings.checkFailed",
+                                "Failed to check for updates",
+                            );
+                            ui.label(
+                                egui::RichText::new(format!("{fail_txt}: {err}"))
+                                    .size(13.5)
+                                    .color(p.danger),
+                            );
+                        }
+                    }
+                }
             });
         });
 
