@@ -31,5 +31,11 @@ cargo build --release
 ```
 The release executable (`target/x86_64-pc-windows-gnu/release/rustyzen.exe`) embeds the Windows `requireAdministrator` manifest and copies `bin/` (`ryzenadj.exe`, `libryzenadj.dll`, `WinRing0x64.*`, `inpoutx64.dll`) beside the binary.
 
+### Build Installer (NSIS)
+```powershell
+& "C:\Program Files (x86)\NSIS\makensis.exe" /DVERSION=0.1.1 installer/rustyzen.nsi
+```
+Outputs `target/release-pkg/Rustyzen-v0.1.1-Setup.exe`.
+
 ## Credits
 Original application & donations: [Ryzen Controller Team](https://www.patreon.com/ryzencontrollerteam).
